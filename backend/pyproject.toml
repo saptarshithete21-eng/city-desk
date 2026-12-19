@@ -1,0 +1,38 @@
+[project]
+name = "city-desk-backend"
+version = "0.1.0"
+description = "City Desk data layer and API"
+requires-python = "==3.12.*"
+dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
+    "pydantic-settings>=2.16.4",
+    "redis>=8.2.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "tzdata>=2026.6",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]

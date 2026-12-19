@@ -1,0 +1,92 @@
+name: city-desk
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://citydesk:${POSTGRES_PASSWORD:-citydesk_local}@db:5432/citydesk
+  REDIS_URL: redis://redis:6379/0
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: citydesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-citydesk_local}
+      POSTGRES_DB: citydesk
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U citydesk -d citydesk -h 127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Runs once: creates or updates the tables, then exits.
+  migrate:
+    build: ./backend
+    image: city-desk-backend
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: city-desk-backend
+    build: ./backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      # Started, not healthy: the API must still answer when Redis is down.
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Loads 90 days on first start, then refreshes once a day at 06:00 IST.
+  worker:
+    image: city-desk-backend
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    init: true  # passes on Docker's stop signal, so the worker stops at once
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # Only runs when asked: docker compose --profile load run --rm locust
+  locust:
+    image: locustio/locust:2.48.0
+    profiles: ["load"]
+    volumes:
+      - ./loadtest:/mnt/locust:ro
+    command: >
+      -f /mnt/locust/locustfile.py --host http://api:8000
+      --headless --users 50 --spawn-rate 10 --run-time 2m --only-summary
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db_data:
