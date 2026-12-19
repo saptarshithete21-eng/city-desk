@@ -18,6 +18,7 @@ from app.gateway import (
     providers_from_settings,
 )
 from app.routes import router
+from app.workflow import build_workflow
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -48,6 +49,7 @@ async def lifespan(app: FastAPI):
             cache_ttl_seconds=settings.llm_cache_ttl_seconds,
             requests_per_minute=settings.llm_requests_per_minute,
         )
+        app.state.workflow = build_workflow(pool, app.state.gateway)
         yield
 
 

@@ -9,24 +9,26 @@ from redis.exceptions import RedisError
 
 from app import queries
 from app.aqi import BREAKPOINTS, aqi_ending_at, hours_ending_at
-from app.clock import IST, last_completed_day, utc_now
+from app.clock import IST, MAX_RANGE_DAYS, last_completed_day, utc_now
 from app.errors import DATABASE_ERRORS
 from app.schemas import (
+    Answer,
     AqiDay,
     AqiResponse,
     City,
     CurrentAqi,
     Health,
     LlmCheck,
+    Question,
     WeatherAverages,
     WeatherComparison,
     WeatherPeriod,
     WeatherResponse,
 )
+from app.workflow import source_for
 
 router = APIRouter()
 
-MAX_RANGE_DAYS = 366
 EARLIEST_DATE = date(2000, 1, 1)
 
 
@@ -213,4 +215,26 @@ async def llm_check(request: Request) -> LlmCheck:
         output_tokens=reply.output_tokens,
         cost_usd=reply.cost_usd,
         latency_ms=reply.latency_ms,
+    )
+
+
+@router.post("/ask")
+async def ask(body: Question, request: Request, now: Now) -> Answer:
+    """Answer a question in English or Hinglish. Every number in the answer is in `facts`."""
+    user = request.client.host if request.client else "unknown"
+    state = await request.app.state.workflow.ainvoke(
+        {"question": body.question, "user": user, "now": now}
+    )
+    return Answer(
+        question=body.question,
+        status="abstained" if state.get("reason") else "answered",
+        reason=state.get("reason"),
+        answer=state["answer"],
+        written_by=state["written_by"],
+        form=state.get("form"),
+        facts=state.get("facts"),
+        source=source_for(state.get("facts")),
+        checker_rejected=state.get("rejected", []),
+        steps=state["steps"],
+        llm_calls=state["llm_calls"],
     )

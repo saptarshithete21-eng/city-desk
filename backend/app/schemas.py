@@ -1,9 +1,11 @@
 """The shape of every API response. FastAPI checks responses against these and documents them."""
 
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
+
+from app.extraction import Extraction
 
 # Open-Meteo's licence (CC BY 4.0) asks for a link wherever its data is shown.
 WEATHER_SOURCE = "Weather data by Open-Meteo.com (https://open-meteo.com), from weather models"
@@ -117,3 +119,41 @@ class LlmCheck(BaseModel):
     output_tokens: int
     cost_usd: float
     latency_ms: int
+
+
+class Question(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+class LlmCall(BaseModel):
+    step: str
+    provider: str
+    model: str
+    cached: bool
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    latency_ms: int
+
+
+class Answer(BaseModel):
+    """An answer and everything needed to check it by hand."""
+
+    question: str
+    # "abstained" means no answer was given, and `reason` says why.
+    status: Literal["answered", "abstained"]
+    reason: str | None
+    answer: str
+    # Who wrote the sentence: the model (it passed the checker), the Python template, or a
+    # fixed sentence used when there is nothing to answer with.
+    written_by: Literal["llm", "template", "fixed"]
+    # The form the model filled in. None when its reply was not a valid form.
+    form: Extraction | None
+    # What the SQL tool returned. Every number and date in `answer` is in here.
+    facts: dict[str, Any] | None
+    source: str | None
+    # What the checker found wrong with the model's sentence. Empty when it passed or when
+    # the model was not asked.
+    checker_rejected: list[str]
+    steps: list[str]
+    llm_calls: list[LlmCall]
