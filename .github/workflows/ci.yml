@@ -1,0 +1,43 @@
+# Runs the lint and the tests on every push, so a broken change shows up as a red cross on GitHub.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    # The tests use a real PostgreSQL. This is the same image and local-only password as
+    # docker-compose.yml; the tests create their own "citydesk_test" database inside it.
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: citydesk
+          POSTGRES_PASSWORD: citydesk_local
+          POSTGRES_DB: citydesk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U citydesk -d citydesk"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Check formatting
+        run: uv run ruff format --check .
+      - name: Lint
+        run: uv run ruff check .
+      - name: Test
+        run: uv run pytest
