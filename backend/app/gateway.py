@@ -149,12 +149,19 @@ class Gateway:
         return bool(self.providers)
 
     async def complete(
-        self, messages: list[dict], *, user: str, cache_key: str | None = None
+        self,
+        messages: list[dict],
+        *,
+        user: str,
+        cache_key: str | None = None,
+        json_mode: bool = False,
     ) -> Reply:
         """Answer `messages` (OpenAI chat format), from the cache if possible.
 
         `cache_key` should describe the question, not its wording, for example
         "aqi:nagpur:2026-12-19:7d". Without one, the exact messages are the key.
+        `json_mode` asks the provider for a JSON object. The caller must still check the
+        reply: this makes valid JSON likely, it does not promise the right fields.
         """
         if not self.providers:
             raise NotConfigured("No LLM provider has an API key")
@@ -183,7 +190,9 @@ class Gateway:
         failures = []
         for provider in self.providers:
             try:
-                text, input_tokens, output_tokens = await self._ask_with_retries(provider, messages)
+                text, input_tokens, output_tokens = await self._ask_with_retries(
+                    provider, messages, json_mode
+                )
             except ProviderError as error:
                 failures.append(f"{provider.name}: {error}")
                 continue
@@ -207,11 +216,11 @@ class Gateway:
     # --- Providers ------------------------------------------------------------------------
 
     async def _ask_with_retries(
-        self, provider: Provider, messages: list[dict]
+        self, provider: Provider, messages: list[dict], json_mode: bool
     ) -> tuple[str, int, int]:
         for attempt in range(self.retries + 1):
             try:
-                return await self._ask(provider, messages)
+                return await self._ask(provider, messages, json_mode)
             except ProviderError as error:
                 logger.warning("LLM %s failed (try %d): %s", provider.name, attempt + 1, error)
                 if not error.retryable or attempt == self.retries:
@@ -219,13 +228,18 @@ class Gateway:
                 # Wait 0.5 s before the second try, 1 s before the third, and so on.
                 await self.sleep(self.backoff_seconds * 2**attempt)
 
-    async def _ask(self, provider: Provider, messages: list[dict]) -> tuple[str, int, int]:
+    async def _ask(
+        self, provider: Provider, messages: list[dict], json_mode: bool = False
+    ) -> tuple[str, int, int]:
         """One request to one provider. Returns the text and the tokens in and out."""
+        payload = {"model": provider.model, "messages": messages, "temperature": 0}
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         try:
             response = await self.http.post(
                 f"{provider.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {provider.api_key}"},
-                json={"model": provider.model, "messages": messages, "temperature": 0},
+                json=payload,
                 timeout=self.timeout_seconds,
             )
         except httpx.TimeoutException as error:
