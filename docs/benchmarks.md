@@ -71,6 +71,19 @@ How to read this:
   `LLM_BACKOFF_SECONDS`) and a simulated provider. They show what a failure costs with the
   defaults. They do not say how fast Groq or Gemini are.
 
+### Live check with the real providers
+
+Run once on 19 December 2026 with real keys, through `POST /llm/check` and the gateway code. These
+are single calls, not a benchmark.
+
+| Check | Result |
+|---|---|
+| First call | Groq (`openai/gpt-oss-20b`) answered in 553 ms: 78 tokens in, 68 out |
+| Same call again | Served from the Redis cache in 1 ms, no tokens spent |
+| Gemini alone | `gemini-3.5-flash-lite` answered in 1,018 ms: 8 tokens in, 1 out |
+| Failover | With a wrong Groq key on purpose, Groq answered 401 and Gemini answered in 598 ms |
+| Langfuse | Both `/llm/check` calls were stored with model, output, token counts and provider |
+
 ## Other checks
 
 | Check | Result |
