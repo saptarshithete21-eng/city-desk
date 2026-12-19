@@ -4,6 +4,7 @@ Docs: https://open-meteo.com/en/docs and https://open-meteo.com/en/docs/air-qual
 """
 
 import logging
+import math
 import random
 from asyncio import sleep
 from collections.abc import Mapping, Sequence
@@ -100,7 +101,13 @@ async def _get(client: httpx.AsyncClient, url: str, params: dict[str, str]):
             problem = repr(error)
         else:
             if response.is_success:
-                return response.json()
+                try:
+                    return response.json()
+                except ValueError:
+                    # A Wi-Fi login page, for example. Asking again would get the same page.
+                    raise OpenMeteoError(
+                        f"The answer was not JSON: {response.text[:100]!r}"
+                    ) from None
             problem = f"HTTP {response.status_code}: {_reason(response)}"
             if response.status_code != 429 and response.status_code < 500:
                 raise OpenMeteoError(problem)  # our request is wrong, so repeating it cannot help
@@ -138,15 +145,25 @@ def _check(
         raise OpenMeteoError(f"Asked for {len(cities)} cities but got {len(results)}")
 
     for result in results:
-        data = result.get(section) or {}
-        if data.get("time") != times:
+        data = result.get(section) if isinstance(result, dict) else None
+        if not isinstance(data, dict) or data.get("time") != times:
             raise OpenMeteoError(f"The {section} times are not the ones we asked for")
         for name in variables:
-            if name not in data:
+            values = data.get(name)
+            if not isinstance(values, list):
                 raise OpenMeteoError(f"{name} is missing")
-            if len(data[name]) != len(times):
-                raise OpenMeteoError(f"{name} has {len(data[name])} values for {len(times)} times")
+            if len(values) != len(times):
+                raise OpenMeteoError(f"{name} has {len(values)} values for {len(times)} times")
+            if not all(_is_reading(value) for value in values):
+                raise OpenMeteoError(f"{name} has a value that is not a number")
     return [result[section] for result in results]
+
+
+def _is_reading(value) -> bool:
+    """A number, or None where Open-Meteo has no data. True and "12.5" are not numbers."""
+    if value is None:
+        return True
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _rows(

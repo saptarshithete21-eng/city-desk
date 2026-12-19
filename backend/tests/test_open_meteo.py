@@ -193,6 +193,22 @@ def send_other_days(body):
     body[0]["daily"]["time"] = ["2026-12-16", "2026-12-17"]
 
 
+def send_a_list_as_a_section(body):
+    body[0]["daily"] = []
+
+
+def send_null_for_a_variable(body):
+    body[1]["daily"]["precipitation_sum"] = None
+
+
+def send_text_for_a_value(body):
+    body[1]["daily"]["temperature_2m_max"][0] = "19.1"
+
+
+def send_true_for_a_value(body):
+    body[0]["daily"]["relative_humidity_2m_mean"][1] = True
+
+
 @pytest.mark.parametrize(
     ("damage", "message"),
     [
@@ -202,6 +218,10 @@ def send_other_days(body):
         (lose_a_value, "wind_speed_10m_max has 1 values for 2 times"),
         (lose_every_day, "daily times are not the ones we asked for"),
         (send_other_days, "daily times are not the ones we asked for"),
+        (send_a_list_as_a_section, "daily times are not the ones we asked for"),
+        (send_null_for_a_variable, "precipitation_sum is missing"),
+        (send_text_for_a_value, "temperature_2m_max has a value that is not a number"),
+        (send_true_for_a_value, "relative_humidity_2m_mean has a value that is not a number"),
     ],
 )
 async def test_unusable_answers_are_rejected(damage, message, waits):
@@ -211,3 +231,21 @@ async def test_unusable_answers_are_rejected(damage, message, waits):
     with pytest.raises(OpenMeteoError, match=message):
         await fetch_weather(server.client, CITIES, START, END)
     assert waits == []
+
+
+async def test_an_answer_that_is_not_json_fails_at_once(waits):
+    # What a Wi-Fi login page looks like to the client: status 200, but a web page.
+    server = FakeServer(httpx.Response(200, text="<html>Sign in to Wi-Fi</html>"))
+    with pytest.raises(OpenMeteoError, match="The answer was not JSON"):
+        await fetch_weather(server.client, CITIES, START, END)
+    assert len(server.requests) == 1
+    assert waits == []
+
+
+async def test_a_missing_value_stays_missing():
+    # Open-Meteo sends null where it has no data. It is stored as NULL, never as 0.
+    body = weather_body()
+    body[0]["daily"]["precipitation_sum"][0] = None
+    server = FakeServer(httpx.Response(200, json=body))
+    rows = await fetch_weather(server.client, CITIES, START, END)
+    assert rows[0] == (1, date(2026, 12, 17), 29.8, 18.8, 24.2, 56, None, 12.1)

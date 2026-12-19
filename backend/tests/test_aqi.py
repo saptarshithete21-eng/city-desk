@@ -115,6 +115,13 @@ def test_no_aqi_without_readings():
     assert calculate_aqi([]) is None
 
 
+def test_a_half_rounds_up():
+    # PM10 of 50.5 all day is a sub-index of exactly 50.5: shown as 51, Satisfactory.
+    # Python's round() goes to the even number, which would give 50, Good.
+    result = calculate_aqi(hours(pm10=50.5, pm2_5=1, no2=1))
+    assert (result.aqi, result.category) == (51, "Satisfactory")
+
+
 def test_category_matches_the_rounded_number_shown():
     # PM2.5 of 60.2 gives 100.67, shown as 101, so it must say Moderate.
     result = calculate_aqi(hours(pm2_5=60.2, pm10=1, no2=1))

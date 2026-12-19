@@ -4,9 +4,11 @@ Open-Meteo only offers US and European AQI, which use different scales, so a CPC
 cannot be quoted against them. These functions are pure: no database and no network.
 
 Breakpoints: https://ies.gov.in/arthapedia/concept/national-air-quality-index
-Not yet cross-checked against CPCB's own PDF; that happens when the PDF is added in Milestone 4.
+Checked on 19 December 2026 against the table in CPCB's own report, "National Air Quality Index"
+(https://app.cpcbccr.com/ccr_docs/FINAL-REPORT_AQI_.pdf): all six pollutants match.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -98,7 +100,8 @@ def calculate_aqi(readings: Sequence[Mapping[str, float | None]]) -> AqiResult |
         return None
 
     worst = max(scores, key=scores.__getitem__)
-    aqi = round(scores[worst])
+    # A half goes up, as people expect. Python's round() would turn 50.5 into 50.
+    aqi = math.floor(scores[worst] + 0.5)
     return AqiResult(aqi=aqi, category=category_for(aqi), main_pollutant=LABELS[worst])
 
 
