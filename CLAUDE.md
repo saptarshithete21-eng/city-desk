@@ -9,12 +9,14 @@ a date and a source. The LLM (from Milestone 2) may phrase answers but never sup
 - Format and lint: `cd backend && uv run ruff format . && uv run ruff check .`
 - Load data now: `cd backend && uv run python -m app.ingest`
 - Load test: `docker compose --profile load run --rm locust`
+- Gateway fault test: `cd backend && uv run python -m scripts.fault_injection`
 
 ## Where things are (backend/app)
 - `queries.py`: all SQL, always with parameters. No SQL anywhere else except migrations.
 - `aqi.py`: the CPCB calculation. Pure functions, no database or network.
 - `clock.py`: what "today" and "a completed day" mean.
 - `open_meteo.py`, `ingest.py`, `worker.py`: fetching, storing and the daily schedule.
+- `gateway.py`: the only way to call an LLM. Rate limit, cache, two providers with failover, trace.
 - `routes.py`, `schemas.py`: the API and the shape of its responses.
 
 ## Rules
@@ -25,6 +27,7 @@ a date and a source. The LLM (from Milestone 2) may phrase answers but never sup
 - Writes are upserts, so running a load twice is always safe.
 - Change tables only through a new Alembic migration.
 - Tests use expected values worked out by hand, not copied from the code's output.
+- Every LLM call goes through `Gateway.complete`. Tests use fake providers, never a real LLM.
 - Never commit `.env` or any API key. This repository is public.
 - Prefer plain code that can be explained in a minute over clever abstractions.
 
