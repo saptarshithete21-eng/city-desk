@@ -41,6 +41,36 @@ How to read this:
   database does.
 - An earlier run on the same day gave the same P95 (6 ms, 19,364 requests, no failures).
 
+## Gateway fault injection (Milestone 2)
+
+```bash
+cd backend && uv run python -m scripts.fault_injection
+```
+
+100 requests at once through the real gateway code. The two providers are simulated in the same
+process and take 50 ms to answer; no real LLM is called. In the second run the first provider
+always fails: a timeout, an HTTP 500 and an HTTP 429 in turn.
+
+| Run | Served | Answered by | P95 |
+|---|---|---|---|
+| First provider healthy | 100 of 100 | first provider: 100 | 52 ms |
+| First provider always failing | 100 of 100 | fallback: 100 | 10,052 ms |
+
+| Fault on the first provider | Requests | P95 | Where the time goes |
+|---|---|---|---|
+| Timeout | 34 | 10,053 ms | the 10 s timeout, then the fallback's 50 ms |
+| HTTP 500 | 33 | 555 ms | one retry after a 0.5 s wait, then the fallback |
+| HTTP 429 | 33 | 555 ms | one retry after a 0.5 s wait, then the fallback |
+
+How to read this:
+
+- Every request was served by the fallback. That is the result that matters.
+- The added P95 latency is 10,000 ms, and all of it is the timeout. The gateway does not retry a
+  provider that timed out, because that would double the wait.
+- These numbers follow from three settings (`LLM_TIMEOUT_SECONDS`, `LLM_RETRIES`,
+  `LLM_BACKOFF_SECONDS`) and a simulated provider. They show what a failure costs with the
+  defaults. They do not say how fast Groq or Gemini are.
+
 ## Other checks
 
 | Check | Result |
@@ -51,7 +81,7 @@ How to read this:
 | AQI against a second calculation | A separately written AQI calculation gave the same AQI, category and main pollutant on all 450 city-days. |
 | API against the tables | Every weather and AQI row the API returns for the 90 days, plus the comparison and current-AQI answers for each city, matched SQL run directly on the tables. |
 | Database restarted while in use | With one request a second, the API answered `503` for about one second and then recovered by itself. |
-| Tests | 129 tests pass in about 3 seconds. |
+| Tests | 158 tests pass in about 3 seconds (129 at the end of Milestone 1). |
 
 Two of these checks found problems, which are fixed:
 

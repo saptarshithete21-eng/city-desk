@@ -48,6 +48,11 @@ services:
     build: ./backend
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     environment: *backend-env
+    # LLM and Langfuse keys come from .env, if you made one. Without it the API still starts
+    # and the gateway reports "not configured".
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
