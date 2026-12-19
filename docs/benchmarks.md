@@ -1,0 +1,64 @@
+# Benchmarks and checks
+
+Measured on 19 December 2026 on one laptop: Apple M4, 10 cores, 16 GB of memory, macOS 26.6,
+Docker 29.10 with 10 CPUs and 8 GB. The load generator ran on the same machine as the API and the
+database, so these are laptop numbers, not a forecast for a server.
+
+## Load test
+
+```bash
+docker compose --profile load run --rm locust
+```
+
+50 simulated users for 2 minutes. Each waits 0.1 to 0.5 seconds between requests and picks one of
+five endpoints. The API ran as a single process with a pool of 10 database connections. There is
+no cache yet.
+
+| | Result | Target |
+|---|---|---|
+| Requests | 19,340 | |
+| Failed requests | 0 | 0 |
+| Median response time | 2 ms | |
+| 95th percentile (P95) | 6 ms | under 200 ms |
+| 99th percentile | 9 ms | |
+| Slowest request | 39 ms | |
+| Requests per second | 161 | |
+
+| Endpoint | Requests | Median | P95 | P99 |
+|---|---|---|---|---|
+| `GET /weather/{city}` | 5,134 | 2 ms | 6 ms | 9 ms |
+| `GET /weather/{city}/compare` | 3,798 | 3 ms | 6 ms | 9 ms |
+| `GET /aqi/{city}` | 3,915 | 2 ms | 6 ms | 11 ms |
+| `GET /aqi/{city}/current` | 5,171 | 2 ms | 6 ms | 8 ms |
+| `GET /cities` | 1,322 | 2 ms | 4 ms | 7 ms |
+
+How to read this:
+
+- 161 requests per second is what 50 users with those pauses send. It is not the most the API can
+  handle; this test did not look for that limit.
+- The responses are fast because each one is one or two lookups by primary key in tables of a few
+  thousand rows. Milestone 2 adds calls to a language model, which will take far longer than the
+  database does.
+- An earlier run on the same day gave the same P95 (6 ms, 19,364 requests, no failures).
+
+## Other checks
+
+| Check | Result |
+|---|---|
+| Clean start | With the images already built, `docker compose up` had every service healthy and 90 days for all 5 cities loaded after 12 seconds. The load itself took 2 seconds (450 weather rows, 11,160 hourly air rows, 450 AQI rows). |
+| Restart | After stopping and starting again, the data was still there and nothing was loaded twice. |
+| Stored data against Open-Meteo | 69,660 stored values (2,700 weather, 66,960 air) were compared with a separate download made minutes after the load. All were equal. |
+| AQI against a second calculation | A separately written AQI calculation gave the same AQI, category and main pollutant on all 450 city-days. |
+| API against the tables | Every weather and AQI row the API returns for the 90 days, plus the comparison and current-AQI answers for each city, matched SQL run directly on the tables. |
+| Database restarted while in use | With one request a second, the API answered `503` for about one second and then recovered by itself. |
+| Tests | 129 tests pass in about 3 seconds. |
+
+Two of these checks found problems, which are fixed:
+
+- AQI values ending in exactly one half were rounded to the nearest even number (50.5 became 50),
+  because that is what Python's `round()` does. Eight of the 450 days were one point low. Halves
+  now round up.
+- An answer from Open-Meteo in an unexpected shape (a web page instead of JSON, text where a
+  number should be) already made the load fail without storing anything, but the recorded error
+  was a raw Python message. It is now a plain sentence, and values that are not numbers are
+  rejected before anything is stored.

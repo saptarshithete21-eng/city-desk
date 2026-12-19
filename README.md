@@ -17,9 +17,9 @@ You need Docker. No API keys and no configuration.
 docker compose up --build
 ```
 
-Then open <http://localhost:8000/docs>. The first start loads 90 days of weather and air quality
-for Nagpur, Mumbai, Pune, Delhi and Bengaluru, which takes a few seconds. After that the worker
-refreshes the data every day at 06:00 IST.
+Then open <http://localhost:8000/docs>. The first start creates the tables and loads 90 days of
+weather and air quality for Nagpur, Mumbai, Pune, Delhi and Bengaluru. Once the images are built,
+that takes about 12 seconds. After that the worker refreshes the data every day at 06:00 IST.
 
 ## API
 
@@ -57,16 +57,25 @@ Board (CPCB):
   them PM2.5 or PM10. Otherwise the answer is "insufficient data", not an estimate.
 - The worst pollutant sets the AQI.
 
+The breakpoints and these rules were checked on 19 December 2026 against CPCB's own report,
+[National Air Quality Index](https://app.cpcbccr.com/ccr_docs/FINAL-REPORT_AQI_.pdf). They match.
+
 **Limits to know about**
 
 - The pollutant levels come from a weather model, not from CPCB's monitoring stations. Expect them
-  to differ from the official AQI for the same city, sometimes by a lot.
+  to differ from the official AQI for the same city, sometimes by a lot. They have not been
+  compared with station readings.
+- **Ozone decides most days.** In the 90 days loaded on 19 December 2026, ozone set the AQI on 393
+  of 450 city-days, including every day in Mumbai, Nagpur and Pune. The calculation follows CPCB's
+  method; the model's afternoon ozone levels are simply high.
 - CPCB's index also covers ammonia and lead. Open-Meteo has neither for these cities, so they are
   left out.
-- The breakpoints come from the [Indian Economic Service](https://ies.gov.in/arthapedia/concept/national-air-quality-index).
-  They have not been checked against CPCB's own document yet; that happens in milestone 4.
-- Two details are our choice, because the source does not settle them: an 8-hour average needs at
-  least 6 readings, and levels beyond "Very Poor" continue the same slope up to a limit of 500.
+- Four details are our choice, because the report does not settle them:
+  - An 8-hour average needs at least 6 readings, and its 8 hours lie inside the day.
+  - Levels beyond "Very Poor" continue the same slope up to a limit of 500.
+  - CPCB marks its two highest ozone bands as based on hourly values. City Desk keeps the worst
+    8-hour average there too, which gives a lower number than the hourly peak would.
+  - Between two breakpoints the index follows a straight line, and a half rounds up.
 
 ## Design choices
 
@@ -88,7 +97,8 @@ cd backend && uv run pytest
 ```
 
 Tests run against a real PostgreSQL, in a separate database, with Open-Meteo replaced by a fake.
-Load-test results are in [docs/benchmarks.md](docs/benchmarks.md).
+The load-test result and the other checks that were run are in
+[docs/benchmarks.md](docs/benchmarks.md).
 
 ## Roadmap
 
