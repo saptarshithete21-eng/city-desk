@@ -84,6 +84,55 @@ are single calls, not a benchmark.
 | Failover | With a wrong Groq key on purpose, Groq answered 401 and Gemini answered in 598 ms |
 | Langfuse | Both `/llm/check` calls were stored with model, output, token counts and provider |
 
+## Question answering (Milestone 3)
+
+Run once on 19 December 2026 through `POST /ask` with real keys. These are single calls on free
+tiers, not a benchmark: the 60-question exam in milestone 5 will measure accuracy.
+
+| Question | Route | Answer | Written by |
+|---|---|---|---|
+| Was it hotter this week than last week in Nagpur? | SQL | The average daily maximum temperature in Nagpur from 12 December 2026 to 18 December 2026 was 28.8 °C, which is 2.5 °C cooler than the average of 31.3 °C from 5 December 2026 to 11 December 2026. | model |
+| Nagpur mein is hafte pichle hafte se zyada garmi thi kya? | SQL | The same sentence, from the cache | model |
+| Nagpur ka AQI kya hai? | SQL | The air quality index in Nagpur on 18 December 2026 was 120, which is Moderate, with O3 as the main pollutant. Not an official CPCB reading. | model |
+| What is the AQI in Nagpur? | SQL | The same sentence, from the cache | model |
+| Mumbai mein kal kitni garmi thi? | SQL | The maximum temperature in Mumbai on 18 December 2026 was 31.8°C. | model |
+| Mumbai mein parso kitni garmi thi? | SQL | The maximum temperature in Mumbai was 30.8 °C on 17 December 2026. | model |
+| Is the air okay for a morning run in Nagpur? | HYBRID | The Nagpur AQI sentence above, then: Official health advice: Not found in official documents. | model |
+| What are the CPCB health brackets for Severe AQI? | RAG | Not found in official documents. | fixed sentence |
+| asdf qwerty 12345 | RAG | Not found in official documents. | fixed sentence |
+| Chennai mein kal kitni baarish hui? | SQL | I have no data for that city. I have data for Nagpur, Mumbai, Pune, Delhi, Bengaluru. | fixed sentence |
+
+Every number and date in those answers was then looked up with SQL run directly on the tables:
+
+| In the answer | In PostgreSQL |
+|---|---|
+| Nagpur, 12 to 18 December 2026: 28.8 °C | `weather_daily`: 7 rows, `round(avg(temp_max_c), 1)` = 28.8 |
+| Nagpur, 5 to 11 December 2026: 31.3 °C | `weather_daily`: 7 rows, `round(avg(temp_max_c), 1)` = 31.3 |
+| 2.5 °C cooler | 31.3 - 28.8, subtracted in Python from the two values above |
+| Nagpur, 18 December 2026: AQI 120, Moderate, O3 | `aqi_daily` row: 120, Moderate, O3 |
+| Mumbai, 18 December 2026: 31.8 °C | `weather_daily` row: `temp_max_c` = 31.8 |
+| Mumbai, 17 December 2026: 30.8 °C | `weather_daily` row: `temp_max_c` = 30.8 |
+
+Other things the run showed:
+
+- One question costs two model calls of about 0.5 to 1.4 seconds each. A repeated or reworded
+  question reused the stored sentence in 1 ms and spent tokens only on reading the question.
+- Groq's model reasons before it answers: reading one question took about 590 tokens in and 170
+  to 900 out. After nine questions in a few minutes Groq's free tier answered `429`, and the
+  gateway served the next sentence from Gemini. The checker passed that sentence too.
+- Gemini on its own, asked for a JSON object, returned a valid form in 789 ms.
+
+The run found two problems, which are fixed:
+
+- For "Chennai mein kal kitni baarish hui?", the model was asked to work out yesterday's date
+  and gave the 17th instead of the 18th. That question was refused anyway, because there is no
+  data for Chennai, but the same slip for a known city would have answered for the wrong day.
+  The model now only names the period (`yesterday`, `day_before_yesterday`) and Python works out
+  the date. The table above is from after the fix.
+- For the morning-run question the model chose the `HYBRID` route but left the metric empty, so
+  the question was refused as unclear. `HYBRID` means "AQI plus official advice", so the SQL step
+  for that route is now always an AQI lookup.
+
 ## Other checks
 
 | Check | Result |
@@ -94,7 +143,7 @@ are single calls, not a benchmark.
 | AQI against a second calculation | A separately written AQI calculation gave the same AQI, category and main pollutant on all 450 city-days. |
 | API against the tables | Every weather and AQI row the API returns for the 90 days, plus the comparison and current-AQI answers for each city, matched SQL run directly on the tables. |
 | Database restarted while in use | With one request a second, the API answered `503` for about one second and then recovered by itself. |
-| Tests | 158 tests pass in about 3 seconds (129 at the end of Milestone 1). |
+| Tests | 321 tests pass in about 5 seconds (129 at the end of Milestone 1, 158 at the end of Milestone 2). |
 
 Two of these checks found problems, which are fixed:
 

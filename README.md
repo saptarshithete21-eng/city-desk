@@ -8,13 +8,15 @@ City Desk is an assistant for questions like these about Indian cities. Every nu
 database, with its date and source. A language model may phrase an answer, but it never supplies a
 number.
 
-**Status: milestone 2 of 6.** The data layer, the API and the LLM gateway work. The assistant
-itself is not built yet; see [Roadmap](#roadmap).
+**Status: milestone 3 of 6.** You can ask a question in English or Hinglish and get an answer
+whose every number is checked against the database. Questions about official documents are not
+answered yet; see [Roadmap](#roadmap).
 
 ## Run it
 
-You need Docker. No API keys and no configuration: without keys everything starts, and only the
-[LLM gateway](#llm-gateway) reports that it is not configured.
+You need Docker. No API keys and no configuration: without keys everything starts and the data
+endpoints work. Only `POST /ask` and the [LLM gateway](#llm-gateway) need a key, and without one
+they say so.
 
 ```bash
 docker compose up --build
@@ -28,6 +30,7 @@ that takes about 12 seconds. After that the worker refreshes the data every day 
 
 | Endpoint | Returns |
 |---|---|
+| `POST /ask` | An answer to a question, with the facts it was built from |
 | `GET /weather/{city}?start=&end=` | Daily weather. Defaults to the last 7 completed days |
 | `GET /weather/{city}/compare` | The last 7 completed days against the 7 before |
 | `GET /aqi/{city}?start=&end=` | Daily AQI, category and main pollutant |
@@ -52,6 +55,84 @@ flowchart LR
     G -.->|if Groq fails| P2[Gemini]
     G -.->|trace| LF[Langfuse]
 ```
+
+## How a question is answered
+
+```bash
+curl -X POST http://localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "Was it hotter this week than last week in Nagpur?"}'
+```
+
+Every question takes the same four steps, joined with [LangGraph](https://github.com/langchain-ai/langgraph)
+in [backend/app/workflow.py](backend/app/workflow.py). The order is fixed in code. The language
+model is called at most twice, never picks a step and never calls a tool, so nothing can loop.
+
+```mermaid
+flowchart LR
+    Q[Question] --> P[parse_route]
+    P -->|SQL or HYBRID| S[sql_tool]
+    P -->|RAG| H[hybrid_rag]
+    S -->|HYBRID| H
+    S -->|SQL| N[number_checker_synthesize]
+    H --> N
+    P -.->|form refused| N
+    N --> A[Answer]
+```
+
+1. **`parse_route`.** The model fills in a strict form: the route, city, metric, period and the
+   question rewritten in English. It does not answer. Pydantic refuses a reply that is not
+   exactly the form. The model only names a period such as `yesterday` or `last_7_days`; Python
+   works out the dates.
+2. **`sql_tool`.** Python turns the form into parameterised SQL and returns a small dictionary of
+   facts. "This week" means the last 7 completed days, compared with the 7 before.
+3. **`hybrid_rag`.** Will search the official CPCB document in milestone 4. Until then it finds
+   nothing, so a document question is answered "Not found in official documents".
+4. **`number_checker_synthesize`.** The model is given the facts, and only the facts, and writes
+   one sentence. The number checker then reads that sentence.
+
+The three routes are `SQL` (a city's measured values), `RAG` (what the official document says)
+and `HYBRID` (both, as in "Is the air okay for a morning run in Nagpur?").
+
+### The number checker
+
+[backend/app/checker.py](backend/app/checker.py) is plain Python with no database and no
+network. It reads three kinds of thing out of the model's sentence, and each must also be in the
+facts from SQL:
+
+- **Numbers.** `28.80` matches 28.8, but `29` does not: rounding counts as inventing. Numbers
+  written as words are read too.
+- **Dates**, in forms such as `2026-12-18`, `18 December 2026` and `12 to 18 December`.
+- **Fact words**: the AQI category, the pollutant, and comparison words such as "hotter". The SQL
+  tool decides whether it was hotter or cooler, and the model may not reverse it or open with
+  "Yes" or "No".
+
+If the sentence fails, a Python template writes the answer from the same facts. If there are no
+facts (unknown city, no data, a form the model got wrong), the answer is a fixed sentence that
+says so. The response shows which of the three happened in `written_by`, and what the checker
+rejected in `checker_rejected`.
+
+Things worth knowing:
+
+- **The model that writes the sentence never sees your words.** It gets the facts as JSON. An
+  instruction hidden in a question can only reach the first step, whose output is the strict form.
+- **A stored sentence is checked again every time.** The cache key describes the question, not
+  its wording (`answer:v1:temperature:nagpur:2026-12-18:7d:compare`), so the same question in
+  English and in Hinglish shares one sentence.
+- **Python adds the source and the label.** "Not an official CPCB reading" is appended in code,
+  so the model cannot drop it.
+- **If the model is down or rate limited for the sentence**, the template answers instead.
+
+Limits:
+
+- The checker proves that every number is in the data. It cannot prove that a number sits beside
+  the right label: two correct numbers the wrong way round would pass. The response therefore
+  includes the raw `facts`, and milestone 5 will measure how often this happens.
+- The word "one" is not read as a number, because it is usually a pronoun.
+- Questions about today are answered with the latest completed day, and the answer gives its date.
+- AQI is not compared between weeks, and AQI values are never averaged.
+
+The first live run with real models is in
+[docs/benchmarks.md](docs/benchmarks.md#question-answering-milestone-3).
 
 ## Air quality: what the numbers mean
 
@@ -150,7 +231,7 @@ The load-test result and the other checks that were run are in
 
 1. **Data layer and API** (done)
 2. **LLM gateway: two providers with failover, caching and rate limits** (done)
-3. Question routing, SQL tools and a checker that rejects any number not in the data
+3. **Question routing, SQL tools and a checker that rejects any number not in the data** (done)
 4. Search over an official CPCB document, quoted word for word
 5. A 60-question exam, quality scores and continuous integration
 6. Web interface with streaming answers and an offline demo

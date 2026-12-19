@@ -17,6 +17,11 @@ a date and a source. The LLM (from Milestone 2) may phrase answers but never sup
 - `clock.py`: what "today" and "a completed day" mean.
 - `open_meteo.py`, `ingest.py`, `worker.py`: fetching, storing and the daily schedule.
 - `gateway.py`: the only way to call an LLM. Rate limit, cache, two providers with failover, trace.
+- `workflow.py`: the four fixed LangGraph steps every question takes. No loops.
+- `extraction.py`: the strict form the LLM fills in, and its prompt.
+- `tools.py`: turns the form into facts by calling `queries.py`. Python resolves the dates.
+- `checker.py`: the number checker. Pure functions, no database or network.
+- `answers.py`: the template, the fixed sentences and the prompt for phrasing.
 - `routes.py`, `schemas.py`: the API and the shape of its responses.
 
 ## Rules
@@ -28,6 +33,10 @@ a date and a source. The LLM (from Milestone 2) may phrase answers but never sup
 - Change tables only through a new Alembic migration.
 - Tests use expected values worked out by hand, not copied from the code's output.
 - Every LLM call goes through `Gateway.complete`. Tests use fake providers, never a real LLM.
+- The LLM that phrases an answer is given the facts only, never the user's words. Its sentence is
+  shown only if `checker.check` returns no problems, cached or not; otherwise the template answers.
+- The LLM names a period (`yesterday`, `last_7_days`); Python works out the dates.
+- Change a prompt and you must raise `PROMPT_VERSION` in `extraction.py`, so old cached replies are not reused.
 - Never commit `.env` or any API key. This repository is public.
 - Prefer plain code that can be explained in a minute over clever abstractions.
 
