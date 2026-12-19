@@ -99,6 +99,21 @@ class Health(BaseModel):
     status: Literal["ok", "degraded", "down"]
     database: Literal["ok", "down"]
     redis: Literal["ok", "down"]
+    # Whether at least one LLM provider has an API key. It does not change `status`.
+    llm: Literal["configured", "not_configured"]
     # The latest day loaded. If these stop moving forward, the worker needs a look.
     weather_latest: date | None
     aqi_latest: date | None
+
+
+class LlmCheck(BaseModel):
+    """The result of sending one fixed test prompt through the gateway."""
+
+    reply: str
+    provider: str
+    model: str
+    cached: bool
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    latency_ms: int

@@ -17,6 +17,7 @@ from app.schemas import (
     City,
     CurrentAqi,
     Health,
+    LlmCheck,
     WeatherAverages,
     WeatherComparison,
     WeatherPeriod,
@@ -166,12 +167,19 @@ async def health(request: Request, response: Response, now: Now, db: Db) -> Heal
     except (RedisError, OSError):
         redis = "down"
 
+    llm = "configured" if request.app.state.gateway.configured else "not_configured"
+
     try:
         latest = await queries.latest_days(db)
     except DATABASE_ERRORS:
         response.status_code = 503
         return Health(
-            status="down", database="down", redis=redis, weather_latest=None, aqi_latest=None
+            status="down",
+            database="down",
+            redis=redis,
+            llm=llm,
+            weather_latest=None,
+            aqi_latest=None,
         )
 
     # Yesterday's data arrives at 06:00, so before then the day before is still up to date.
@@ -181,6 +189,28 @@ async def health(request: Request, response: Response, now: Now, db: Db) -> Heal
         status="ok" if fresh and redis == "ok" else "degraded",
         database="ok",
         redis=redis,
+        llm=llm,
         weather_latest=latest["weather"],
         aqi_latest=latest["aqi"],
+    )
+
+
+# The prompt is fixed, so this endpoint cannot be used as a free chatbot.
+CHECK_MESSAGES = [{"role": "user", "content": "Reply with exactly one word: ready"}]
+
+
+@router.post("/llm/check")
+async def llm_check(request: Request) -> LlmCheck:
+    """Send one fixed prompt through the gateway. Call it twice to see the cache answer."""
+    user = request.client.host if request.client else "unknown"
+    reply = await request.app.state.gateway.complete(CHECK_MESSAGES, user=user, cache_key="check")
+    return LlmCheck(
+        reply=reply.text,
+        provider=reply.provider,
+        model=reply.model,
+        cached=reply.cached,
+        input_tokens=reply.input_tokens,
+        output_tokens=reply.output_tokens,
+        cost_usd=reply.cost_usd,
+        latency_ms=reply.latency_ms,
     )

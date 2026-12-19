@@ -6,6 +6,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app import queries
 from app.clock import utc_now
+from app.gateway import Gateway
 from app.main import app
 
 # 10:00 on 19 December in India, so the last completed day is the 18th.
@@ -34,6 +35,7 @@ class DownDatabase:
 async def client(pool):
     app.state.pool = pool
     app.state.redis = FakeRedis()
+    app.state.gateway = Gateway([], app.state.redis, http=None)  # no API keys
     app.dependency_overrides[utc_now] = lambda: NOW
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -218,6 +220,7 @@ async def test_health_notices_old_data(client, pool, nagpur, latest, expected):
 async def test_health_is_degraded_before_the_first_load(client):
     response = await client.get("/health")
     assert (response.status_code, response.json()["status"]) == (200, "degraded")
+    assert response.json()["llm"] == "not_configured"
 
 
 async def test_redis_being_down_does_not_stop_answers(client, pool, nagpur):
